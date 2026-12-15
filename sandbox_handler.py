@@ -4,6 +4,7 @@ Preis-/Text-Mapping und E-Mail-/Slack-Block-Builder.
 
 Spiegelt bewusst die Struktur und Konventionen von vertragsanpassung_handler.py.
 """
+import difflib
 import json
 import logging
 import os
@@ -86,9 +87,28 @@ _SANDBOX_NAME_FALLBACK_RE = re.compile(
 )
 _TRAILING_ACTION_RE = re.compile(
     r'\s+(?:anlegen|einrichten|erstellen|einzurichten|anzulegen|bitte|please|'
-    r'haben|möchte|wollen|will)\b.*$',
+    r'haben|möchte|wollen|will|anfragen|anfordern|beantragen|bestellen)\b.*$',
     re.IGNORECASE,
 )
+
+
+# Typografische und gerade Anführungszeichen, die CSMs gern um den Firmennamen setzen
+# (live 14.12.2026: Suche nach '“Conceptfood …”' lief ins Leere, weil die Zeichen
+# mitgesucht wurden).
+_QUOTE_CHARS = '"\'„“”‚‘’«»‹›`´'
+
+
+def clean_sandbox_customer_name(name: str | None) -> str | None:
+    """Entfernt Anführungszeichen, Satzzeichen am Rand und angehängte Aktionswörter
+    ('… anfragen', '… anlegen bitte') aus einem Firmennamen."""
+    if not name:
+        return name
+    cleaned = name.strip()
+    for ch in _QUOTE_CHARS:
+        cleaned = cleaned.replace(ch, '')
+    cleaned = _TRAILING_ACTION_RE.sub('', cleaned).strip()
+    cleaned = cleaned.strip('.,!?:; ').strip()
+    return cleaned or None
 
 
 def _extract_company_name_sandbox_fallback(text: str) -> str | None:
@@ -114,7 +134,9 @@ def parse_sandbox_request(text: str) -> dict:
         else:
             custom_code = None
 
-    customer_name = extract_company_name(text) or _extract_company_name_sandbox_fallback(text)
+    customer_name = clean_sandbox_customer_name(
+        extract_company_name(text) or _extract_company_name_sandbox_fallback(text)
+    )
 
     return {
         'customer_name': customer_name,
@@ -135,6 +157,7 @@ def get_chargebee_contact_email(customer_name: str, api_key: str, site: str) -> 
     """
     base = f"https://{site}.chargebee.com/api/v2"
     auth = (api_key, '')
+    customer_name = clean_sandbox_customer_name(customer_name) or ''
     try:
         customers = _chargebee_customer_search(base, auth, customer_name, lenient=True)
     except Exception as e:
@@ -142,6 +165,23 @@ def get_chargebee_contact_email(customer_name: str, api_key: str, site: str) -> 
         return None
 
     if not customers:
+        # Kein exakter Treffer: ähnliche Namen vorschlagen (z.B. Tippfehler
+        # 'Schreinermacher' statt 'Schreinemacher', live 14.12.2026). Nie raten —
+        # auch ein einzelner ähnlicher Treffer wird nur als Rückfrage angeboten.
+        similar = _chargebee_similar_customers(base, auth, customer_name)
+        if similar:
+            return {
+                'ambiguous': True,
+                'similar': True,
+                'candidates': [
+                    {
+                        'company': c.get('company'),
+                        'customer_id': c.get('id'),
+                        'email': c.get('email'),
+                    }
+                    for c in similar
+                ],
+            }
         return None
     if len(customers) > 1:
         # Company-Name allein reicht zur Unterscheidung oft nicht (z.B. zwei
@@ -161,6 +201,41 @@ def get_chargebee_contact_email(customer_name: str, api_key: str, site: str) -> 
 
     customer = customers[0]['customer']
     return _chargebee_customer_to_result(customer)
+
+
+_SIMILAR_NAME_MIN_RATIO = 0.85
+
+
+def _chargebee_similar_customers(base: str, auth: tuple, customer_name: str) -> list:
+    """Sucht per starts_with auf das erste Wort und liefert Kunden, deren Firmenname
+    dem Suchnamen sehr ähnlich ist (difflib-Ratio >= 0.85), bestes Match zuerst."""
+    first_word = customer_name.split()[0] if customer_name else ''
+    if len(first_word) < 3:
+        return []
+    try:
+        resp = requests.get(
+            f"{base}/customers",
+            params={'company[starts_with]': first_word, 'limit': 100},
+            auth=auth, timeout=10,
+        )
+        if not resp.ok:
+            return []
+        customers = [c['customer'] for c in resp.json().get('list', [])]
+    except Exception as e:
+        logger.warning(f"Chargebee similar search ({first_word!r}) failed: {e}")
+        return []
+    search_lower = customer_name.lower()
+    scored = []
+    for c in customers:
+        company = (c.get('company') or '').strip()
+        if not company:
+            continue
+        ratio = difflib.SequenceMatcher(None, search_lower, company.lower()).ratio()
+        if ratio >= _SIMILAR_NAME_MIN_RATIO:
+            scored.append((ratio, c))
+    scored.sort(key=lambda x: x[0], reverse=True)
+    logger.info(f"Chargebee ähnliche Namen zu {customer_name!r}: {[(round(r, 2), c.get('company')) for r, c in scored]}")
+    return [c for _, c in scored[:5]]
 
 
 def _chargebee_customer_to_result(customer: dict) -> dict:
