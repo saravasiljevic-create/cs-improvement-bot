@@ -1149,10 +1149,15 @@ def _run_sandbox_lookup(say, client, channel, ts, user_id, user_name, customer_n
             + (f", {c['email']}" if c.get('email') else '')
             for c in candidates
         )
+        if chargebee_result.get('similar'):
+            intro = f"Ich konnte '{customer_name}' nicht genau so in Chargebee finden. Meintest du:"
+        else:
+            intro = f"Ich konnte '{customer_name}' nicht eindeutig in Chargebee finden:"
         say(
             blocks=build_sandbox_clarification_blocks(
-                f"Ich konnte '{customer_name}' nicht eindeutig in Chargebee finden:\n{candidate_lines}\n\n"
-                "Schick mir den Chargebee-Kunden-Link zum richtigen Datensatz, dann übernehme ich den direkt."
+                f"{intro}\n{candidate_lines}\n\n"
+                "Schick mir den Chargebee-Kunden-Link zum richtigen Datensatz (oder den Namen "
+                "genau so), dann übernehme ich den direkt."
             ),
             text="Mehrdeutiger Chargebee-Treffer",
             thread_ts=ts,
