@@ -7,3 +7,6 @@ jira>=3.5.0,<4.0.0
 beautifulsoup4>=4.12.0
 anthropic>=0.25.0; python_version >= "3.8"  # optional — für LLM-Chat
 google-cloud-storage>=2.16.0  # OPOS-Sperrprüfung: State-Persistenz (Cloud Run ist zustandslos)
+google-api-python-client>=2.100.0  # CSM-Sync: Google Sheets API
+google-auth>=2.23.0  # CSM-Sync: Application Default Credentials
+tzdata>=2024.1  # zoneinfo Europe/Berlin im slim-Image

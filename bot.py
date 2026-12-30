@@ -19,6 +19,7 @@ from config import (
     CHARGEBEE_API_KEY,
     CHARGEBEE_SITE,
     CS_ADMIN_USER_IDS,
+    CSM_SYNC_TOKEN,
     OPOS_CHANNEL_ID,
     OPOS_SERVICE_URL,
     PLANHAT_API_TOKEN,
@@ -4484,6 +4485,24 @@ def productive_sync_endpoint():
     except Exception as e:
         logger.exception("Productive sync failed")
         return json.dumps({'error': str(e)}), 500, {'Content-Type': 'application/json'}
+
+
+@flask_app.route("/csm-sync", methods=["POST"])
+def csm_sync_endpoint():
+    """CSM-Steuerungs-Dashboard ↔ Planhat (nur custom „Betreuungsmodell“), via Google Sheet."""
+    import hmac
+    import json
+    sent = request.headers.get('X-Sync-Token', '')
+    if not CSM_SYNC_TOKEN or not hmac.compare_digest(sent.encode(), CSM_SYNC_TOKEN.encode()):
+        return json.dumps({'error': 'forbidden'}), 403, {'Content-Type': 'application/json'}
+    from csm_sync import run_csm_sync
+    try:
+        summary = run_csm_sync()
+        status = 500 if 'error' in summary else 200
+        return json.dumps(summary, ensure_ascii=False), status, {'Content-Type': 'application/json'}
+    except Exception as e:
+        logger.exception("CSM sync failed")
+        return json.dumps({'error': type(e).__name__}), 500, {'Content-Type': 'application/json'}
 
 
 # OPOS-Sperrprüfung läuft seit 2026-08-18 als eigener Service/Repo

@@ -53,6 +53,29 @@ Slack-Bot für das CS Admin Team bei Xentral. Verbindet Slack mit Jira (Improvem
 
 ---
 
+### 3. CSM-Steuerung ↔ Planhat Sync (`POST /csm-sync`)
+
+Das CSM-Steuerungs-Dashboard (claude.ai Artifact) ordnet Kunden einem Betreuungsmodell zu
+(Success Planning / Success Activation). Weil der Bot nicht an die Artifact-Datenbank kommt,
+dient das Google Sheet **„CSM-Steuerung Sync“** (ID in `CSM_SYNC_SHEET_ID`) als Zwischenablage.
+
+**Trigger:** Cloud Scheduler alle 15 Minuten, `POST /csm-sync` mit Header `X-Sync-Token: <CSM_SYNC_TOKEN>`
+(fehlt/falsch → 403). Code: `csm_sync.py` → `run_csm_sync()`.
+
+**Ablauf:**
+1. Tab `Zuordnungen` (A–H: Zeitpunkt | Planhat-ID | Kunde | Betreuungsmodell | von | Status | Erledigt am | Meldung) lesen; das Dashboard hängt Zeilen mit Status `offen` an.
+2. Je Planhat-ID zählt nur die **letzte** offene Zeile; ältere offene derselben ID → `ersetzt`.
+3. Erlaubte Werte: `Success Planning`, `Success Activation`, leer (= Feld in Planhat leeren). Sonst → `Fehler` / `ungültiger Wert`.
+4. Planhat: `PUT /companies/{id}` mit **ausschließlich** `custom.Betreuungsmodell` — ohne Vorschau, Owner und alle anderen Felder bleiben unangetastet. Erfolg → `in Planhat`, sonst `Fehler` + Meldung. Spalte G = Zeitpunkt (Europe/Berlin, `YYYY-MM-DD HH:MM`).
+5. Danach alle Planhat-Companies laden (paginiert, `limit=2000`), nur `status == customer`, und Tab `Planhat-Stand` komplett neu schreiben:
+   `id | bm | owner | phase | mrr | health | pas | risk | cancelDays | cs | tier | stand`. Ist Planhat nicht erreichbar, bleibt der alte Stand stehen.
+6. Antwort (JSON): `offen`, `geschrieben`, `fehler`, `ersetzt`, `kunden_im_stand`, `stand`.
+
+**Voraussetzungen:** Das Cloud-Run-Dienstkonto braucht Bearbeiter-Zugriff auf das Sheet
+(Sheet mit der Dienstkonto-E-Mail teilen); Auth über Application Default Credentials, Scope `spreadsheets`.
+
+---
+
 ## Architektur
 
 | Komponente | Technologie |
@@ -83,6 +106,8 @@ Slack-Bot für das CS Admin Team bei Xentral. Verbindet Slack mit Jira (Improvem
 | `JIRA_API_TOKEN` | ✅ | Jira API Token |
 | `CHARGEBEE_API_KEY` | ✅ | Chargebee API Key (xentral-dach, read-only) |
 | `PLANHAT_API_TOKEN` | optional | Planhat Service Account Token (für Company-ID-Lookup) |
+| `CSM_SYNC_SHEET_ID` | optional | Google-Sheet-ID „CSM-Steuerung Sync“ (für `/csm-sync`) |
+| `CSM_SYNC_TOKEN` | optional | Shared Secret für Header `X-Sync-Token` an `/csm-sync` (ohne Token → immer 403) |
 | `VA_DONE_EMOJI` | optional | Custom-Emoji nach VA-Abschluss (default: `csadmin-bot`) |
 
 ### CS Admin Team (Slack User IDs)

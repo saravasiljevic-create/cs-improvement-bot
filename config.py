@@ -37,6 +37,10 @@ CS_ADMIN_USER_IDS: set[str] = set(
 OPOS_CHANNEL_ID = os.environ.get('OPOS_CHANNEL_ID', 'C0BN9JM83ED')  # #opos-instance-blocking
 OPOS_SERVICE_URL = os.environ.get('OPOS_SERVICE_URL', '')
 
+# CSM-Steuerung ↔ Planhat Sync (POST /csm-sync, siehe csm_sync.py)
+CSM_SYNC_SHEET_ID = os.environ.get('CSM_SYNC_SHEET_ID', '').strip()
+CSM_SYNC_TOKEN = os.environ.get('CSM_SYNC_TOKEN', '').strip()
+
 required_credentials = {
     'SLACK_BOT_TOKEN': SLACK_BOT_TOKEN,
     'SLACK_SIGNING_SECRET': SLACK_SIGNING_SECRET,
